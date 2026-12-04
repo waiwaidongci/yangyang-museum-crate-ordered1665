@@ -1,5 +1,7 @@
 """Learn ordered cushioning bands from prior empty-crate fit tests."""
 
+from collections import Counter
+
 import numpy as np
 from scipy.optimize import minimize
 from scipy.special import expit
@@ -48,7 +50,25 @@ def score(model, rows):
     return probabilities(scaler.transform(matrix(rows, INPUTS)), weights)
 
 
-def evaluate(rows, params):
+def acceptance_split(history, groups):
+    """Separate fit and holdout by physical crate so a re-tested crate never spans both."""
+    crates = {}
+    for row in history:
+        crates.setdefault(groups.get(row["id"], row["id"]), []).append(row)
+    names = sorted(crates)
+    labels = [crates[name][0]["validated_tier"] for name in names]
+    if min(Counter(labels).values()) < 2:
+        raise ValueError("Physical crate grouping leaves a verified tier with too few crates for the acceptance split.")
+    try:
+        fit_keys, holdout_keys = train_test_split(names, test_size=.28, random_state=SEED, stratify=labels)
+    except ValueError as error:
+        raise ValueError(f"Physical crate grouping prevents the acceptance split: {error}") from None
+    fit_rows = [row for name in fit_keys for row in crates[name]]
+    holdout_rows = [row for name in holdout_keys for row in crates[name]]
+    return fit_rows, holdout_rows, len(names)
+
+
+def evaluate(rows, params, groups=None):
     ordered = sorted(rows, key=lambda row: row["id"])
     history = [row for row in ordered if row["observed"]]
     waiting = [row for row in ordered if not row["observed"]]
@@ -57,7 +77,8 @@ def evaluate(rows, params):
         raise ValueError("Observed crates require at least eight examples in each verified tier 1, 2, and 3.")
     if any(row["validated_tier"] for row in waiting):
         raise ValueError("Crates awaiting fit must use zero for validated_tier.")
-    train, test = train_test_split(history, test_size=.28, random_state=SEED, stratify=labels)
+    groups = groups or {}
+    train, test, crate_count = acceptance_split(history, groups)
     fitted = fit(train)
     holdout = score(fitted, test)
     actual = np.asarray([row["validated_tier"] for row in test])
@@ -88,6 +109,9 @@ def evaluate(rows, params):
                     "holdout_tier_mean_absolute_error": number(np.mean(np.abs(holdout.argmax(axis=1) + 1 - actual)))},
         "diagnostics": {"held_out_crates": len(test), "confidence_floor": params.confidence_floor,
                         "tier_thicknesses_mm": list(THICKNESSES.values()),
-                        "release_source": "waiting-fit" if waiting else "held-out-replay"},
+                        "release_source": "waiting-fit" if waiting else "held-out-replay",
+                        "physical_crate_groups": crate_count},
+        "split": {"fit_ids": sorted(row["id"] for row in train),
+                  "holdout_ids": sorted(row["id"] for row in test)},
         "records": records,
     }

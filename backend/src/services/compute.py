@@ -2,9 +2,9 @@ import json
 import logging
 
 from src.database import pool
-from src.domain import algorithm, contract
+from src.domain import algorithm, contract, grouping
 from src.domain.contract import Parameters
-from src.models import audit, datasets, runs
+from src.models import audit, datasets, recognitions, runs
 
 
 logger = logging.getLogger(__name__)
@@ -16,11 +16,13 @@ def process_one():
         if job is None:
             return False
         dataset = datasets.retrieve(conn, job["dataset_id"])
+        pairs = recognitions.pairs_for(conn, job["dataset_id"])
     report = None
     failure = None
     try:
         parameters = Parameters.model_validate(job["parameters"])
-        result = algorithm.evaluate(dataset["rows"], parameters)
+        groups = grouping.assignments([row["id"] for row in dataset["rows"]], pairs)
+        result = algorithm.evaluate(dataset["rows"], parameters, groups)
         records = result["records"]
         if not records or any(set(record) != set(records[0]) for record in records):
             raise ValueError("Calculation returned inconsistent output rows.")
@@ -28,8 +30,9 @@ def process_one():
             "dataset_sha256": dataset["checksum"],
             "observations": dataset["row_count"],
             "metrics": result["metrics"],
-            "diagnostics": result["diagnostics"],
+            "diagnostics": {**result["diagnostics"], "grouping_version": len(pairs)},
             "handoff": contract.handoff(result),
+            "split": result["split"],
             "artifact": {"columns": list(records[0]), "records": records},
         }
         json.dumps(report, allow_nan=False)

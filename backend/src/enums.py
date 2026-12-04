@@ -17,3 +17,10 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class OrderState(StrEnum):
+    ISSUED = "issued"
+    CUT = "cut"
+    SETTLED = "settled"
+    HALTED = "halted"

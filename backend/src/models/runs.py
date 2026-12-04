@@ -61,6 +61,13 @@ def detail(run_id):
         return require_run(conn, run_id)
 
 
+def succeeded_for_dataset(conn, dataset_id):
+    return conn.execute(
+        "SELECT id, report FROM runs WHERE dataset_id=%s AND state='succeeded' ORDER BY created_at, id",
+        (dataset_id,),
+    ).fetchall()
+
+
 def list_runs(state, limit, offset):
     entries = f"SELECT {SUMMARY} FROM runs"
     condition = " WHERE state=%s" if state is not None else ""
